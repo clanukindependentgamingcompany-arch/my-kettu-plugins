@@ -617,4 +617,3 @@ function UserEditorPanel({ initialUserId = "", lockUserId = false, onDone }: Edi
                 onPress={() => setBannerUrl("")}
               >
                 <Text styl
-                
