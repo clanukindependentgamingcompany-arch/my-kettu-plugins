@@ -663,4 +663,485 @@ export default {
           try {
             return resolveGuildAvatar(member, res, true);
           } catch {
-       
+            return res;
+          }
+        })
+      );
+    }
+
+    // 2. Banner URL patches
+    const bannerUrlMod = findByProps("getUserBannerURL");
+    const guildBannerUrlMod = findByProps("getGuildMemberBannerURL");
+    const hasBannerPatch = Boolean(bannerUrlMod?.getUserBannerURL);
+
+    if (bannerUrlMod?.getUserBannerURL) {
+      patches.push(
+        after("getUserBannerURL", bannerUrlMod, ([arg], res) => {
+          try {
+            const override = getOverride(arg);
+            const url = override?.bannerUrl?.trim();
+            return url || res;
+          } catch {
+            return res;
+          }
+        })
+      );
+    }
+
+    if (guildBannerUrlMod?.getGuildMemberBannerURL) {
+      patches.push(
+        after("getGuildMemberBannerURL", guildBannerUrlMod, ([arg], res) => {
+          try {
+            const override = getOverride(arg);
+            if (!override) return res;
+            if (override.hideServerBanners) {
+              return override.bannerUrl?.trim() || undefined;
+            }
+            const hasRealServerBanner = Boolean(
+              arg?.banner && arg.banner !== "custom_local_banner"
+            );
+            if (override.preferServerBanner && hasRealServerBanner) return res;
+            return override.bannerUrl?.trim() || res;
+          } catch {
+            return res;
+          }
+        })
+      );
+    }
+
+    // 3. Avatar Decoration URL resolver
+    const decorUrlMod = findByProps("getAvatarDecorationURL");
+    if (decorUrlMod?.getAvatarDecorationURL) {
+      patches.push(
+        after("getAvatarDecorationURL", decorUrlMod, (args, res) => {
+          try {
+            const decor = args[0]?.avatarDecoration ?? args[0];
+            if (
+              decor?.skuId === CUSTOM_DECOR_SKU &&
+              typeof decor.asset === "string" &&
+              decor.asset.startsWith(CUSTOM_DECOR_PREFIX)
+            ) {
+              const userId = decor.asset.slice(CUSTOM_DECOR_PREFIX.length);
+              const customUrl = getOverride(userId)?.decorationUrl?.trim();
+              if (customUrl) return customUrl;
+            }
+          } catch {
+            // Fall back
+          }
+          return res;
+        })
+      );
+    }
+
+    // 4. UserStore.getUser patch
+    if (UserStore?.getUser) {
+      patches.push(
+        after("getUser", UserStore, ([userId], user) => {
+          try {
+            if (!user || typeof user !== "object") return user;
+            const override = getOverride(userId);
+            if (!override) return user;
+
+            const customName = override.displayName?.trim() || "";
+            const customAvatar = override.avatarUrl?.trim() || "";
+            const decorData = buildDecorationData(userId, override);
+            const accentInt = hexToInt(override.bannerColor);
+            const clearNitroNameStyle = Boolean(
+              normalizeHexColor(override.usernameColor) && override.overrideRoleColors
+            );
+            const nameplate = override.nameplate;
+            const frame = override.profileFrame;
+            const tagMode = override.messageTag ?? "default";
+
+            const sig = JSON.stringify([
+              customName,
+              Boolean(customAvatar),
+              Boolean(override.useDefaultAvatar),
+              decorData?.asset ?? "",
+              decorData?.skuId ?? "",
+              accentInt ?? "",
+              clearNitroNameStyle,
+              nameplate?.asset ?? "",
+              frame?.id ?? "",
+              tagMode,
+            ]);
+
+            const cached = userCloneCache.get(userId);
+            if (cached && cached.raw === user && cached.sig === sig) {
+              return cached.clone;
+            }
+
+            const changes: Record<string, any> = {};
+            if (customName) changes.globalName = customName;
+
+            if (override.useDefaultAvatar) {
+              changes.avatar = null;
+            } else if (customAvatar && !user.avatar && hasAvatarPatch) {
+              changes.avatar = "custom_local_avatar";
+            }
+
+            if (accentInt !== undefined) {
+              changes.accentColor = accentInt;
+            }
+
+            // Clear Nitro display name gradient/font style when forcing a custom username colour
+            if (clearNitroNameStyle && "displayNameStyles" in user) {
+              changes.displayNameStyles = null;
+            }
+
+            if (decorData) {
+              changes.avatarDecorationData = decorData;
+            }
+
+            if (nameplate || frame) {
+              const existingCollectibles =
+                user.collectibles && typeof user.collectibles === "object"
+                  ? user.collectibles
+                  : {};
+              changes.collectibles = {
+                ...existingCollectibles,
+                ...(nameplate ? { nameplate } : {}),
+                ...(frame ? { profileFrame: frame } : {}),
+              };
+            }
+
+            if (tagMode === "bot") {
+              changes.bot = true;
+              changes.system = false;
+            } else if (tagMode === "system") {
+              changes.bot = true;
+              changes.system = true;
+            } else if (tagMode === "none") {
+              changes.bot = false;
+              changes.system = false;
+            }
+
+            if (Object.keys(changes).length === 0) return user;
+
+            const clone = safeClone(user, changes);
+            userCloneCache.set(userId, { raw: user, sig, clone });
+            return clone;
+          } catch {
+            return user;
+          }
+        })
+      );
+    }
+
+    // 5. GuildMemberStore patches
+    const GuildMemberStore = findByStoreName("GuildMemberStore");
+
+    const shouldApplyNick = (override: UserOverride, realNick: any): string | null | undefined => {
+      const customName = override.displayName?.trim();
+      if (override.hideServerNicknames) {
+        return customName || null;
+      }
+      if (override.preferServerNicknames && realNick) {
+        return undefined;
+      }
+      if (override.overrideServerNick === false && realNick) {
+        return undefined;
+      }
+      return customName || undefined;
+    };
+
+    if (GuildMemberStore?.getNick) {
+      patches.push(
+        after("getNick", GuildMemberStore, ([, userId], res) => {
+          try {
+            const override = getOverride(userId);
+            if (!override) return res;
+            const next = shouldApplyNick(override, res);
+            return next === undefined ? res : next;
+          } catch {
+            return res;
+          }
+        })
+      );
+    }
+
+    if (GuildMemberStore?.getMember) {
+      patches.push(
+        after("getMember", GuildMemberStore, ([guildId, userId], member) => {
+          try {
+            if (!member || typeof member !== "object") return member;
+            const override = getOverride(userId);
+            if (!override) return member;
+
+            const nextNick = shouldApplyNick(override, member.nick);
+            const normColor = normalizeHexColor(override.usernameColor);
+            const applyColor = Boolean(
+              normColor && (override.overrideRoleColors || !member.colorString)
+            );
+            const decorData = buildDecorationData(userId, override);
+            const clearServerAvatar = Boolean(
+              override.hideServerAvatars || override.useDefaultAvatar
+            );
+            const nameplate = override.nameplate;
+
+            const sig = JSON.stringify([
+              nextNick ?? "__keep__",
+              applyColor ? normColor : "",
+              decorData?.asset ?? "",
+              clearServerAvatar,
+              nameplate?.asset ?? "",
+            ]);
+
+            const key = `${guildId}:${userId}`;
+            const cached = memberCloneCache.get(key);
+            if (cached && cached.raw === member && cached.sig === sig) {
+              return cached.clone;
+            }
+
+            const changes: Record<string, any> = {};
+            if (nextNick !== undefined) changes.nick = nextNick;
+            if (applyColor && normColor) {
+              changes.colorString = normColor;
+              changes.colorStrings = {
+                primaryColor: normColor,
+                secondaryColor: null,
+                tertiaryColor: null,
+              };
+            }
+            if (clearServerAvatar) {
+              changes.avatar = null;
+            }
+            if (decorData) {
+              changes.avatarDecorationData = decorData;
+            }
+            if (nameplate) {
+              const existingCollectibles =
+                member.collectibles && typeof member.collectibles === "object"
+                  ? member.collectibles
+                  : {};
+              changes.collectibles = {
+                ...existingCollectibles,
+                nameplate,
+              };
+            }
+
+            if (Object.keys(changes).length === 0) return member;
+
+            const clone = safeClone(member, changes);
+            memberCloneCache.set(key, { raw: member, sig, clone });
+            return clone;
+          } catch {
+            return member;
+          }
+        })
+      );
+    }
+
+    // 6. UserProfileStore patches (banners, Nitro themeColors override, pronouns, effects, frames)
+    const UserProfileStore = findByStoreName("UserProfileStore");
+
+    const patchProfileObject = (
+      cacheKey: string,
+      userId: string,
+      profile: any,
+      isGuildProfile: boolean
+    ) => {
+      if (!profile || typeof profile !== "object") return profile;
+      const override = getOverride(userId);
+      if (!override) return profile;
+
+      const pronouns = override.pronouns?.trim() || "";
+      const bannerUrl = override.bannerUrl?.trim() || "";
+      const accentInt = hexToInt(override.bannerColor);
+      const themePrimaryInt = hexToInt(override.themePrimaryColor);
+      const themeAccentInt = hexToInt(override.themeAccentColor);
+      const hasCustomTheme = themePrimaryInt !== undefined || themeAccentInt !== undefined;
+      const stripNitroTheme = Boolean(override.overrideNitroTheme && !hasCustomTheme);
+      const effectId = override.profileEffectId?.trim() || "";
+      const frame = override.profileFrame;
+
+      const sig = JSON.stringify([
+        pronouns,
+        Boolean(bannerUrl),
+        Boolean(override.hideServerBanners),
+        Boolean(override.preferServerBanner),
+        accentInt ?? "",
+        themePrimaryInt ?? "",
+        themeAccentInt ?? "",
+        stripNitroTheme,
+        effectId,
+        frame?.id ?? "",
+      ]);
+
+      const cached = profileCloneCache.get(cacheKey);
+      if (cached && cached.raw === profile && cached.sig === sig) {
+        return cached.clone;
+      }
+
+      const changes: Record<string, any> = {};
+      if (pronouns) changes.pronouns = pronouns;
+
+      if (isGuildProfile && override.hideServerBanners) {
+        changes.banner = null;
+      } else if (bannerUrl && hasBannerPatch) {
+        const keepGuildBanner =
+          isGuildProfile && override.preferServerBanner && Boolean(profile.banner);
+        if (!keepGuildBanner && !profile.banner) {
+          changes.banner = "custom_local_banner";
+        }
+      }
+
+      if (accentInt !== undefined) {
+        changes.accentColor = accentInt;
+      }
+
+      // Override or strip Nitro 2-colour Profile Themes
+      if (hasCustomTheme) {
+        const p = themePrimaryInt ?? themeAccentInt!;
+        const a = themeAccentInt ?? themePrimaryInt!;
+        changes.themeColors = [p, a];
+      } else if (stripNitroTheme) {
+        changes.themeColors = null;
+      }
+
+      if (effectId) {
+        changes.profileEffectId = effectId;
+        changes.profileEffect = { id: effectId };
+      }
+
+      if (frame) {
+        changes.profileFrame = frame;
+      }
+
+      if (Object.keys(changes).length === 0) return profile;
+
+      const clone = safeClone(profile, changes);
+      profileCloneCache.set(cacheKey, { raw: profile, sig, clone });
+      return clone;
+    };
+
+    if (UserProfileStore?.getUserProfile) {
+      patches.push(
+        after("getUserProfile", UserProfileStore, ([userId], profile) => {
+          try {
+            return patchProfileObject(`u:${userId}`, userId, profile, false);
+          } catch {
+            return profile;
+          }
+        })
+      );
+    }
+
+    if (UserProfileStore?.getGuildMemberProfile) {
+      patches.push(
+        after("getGuildMemberProfile", UserProfileStore, ([userId, guildId], profile) => {
+          try {
+            return patchProfileObject(`g:${guildId}:${userId}`, userId, profile, true);
+          } catch {
+            return profile;
+          }
+        })
+      );
+    }
+
+    // 7. Long-press / profile menu "Edit Local Profile" button
+    const LazyActionSheet = findByProps("openLazy", "hideActionSheet");
+    const ActionSheetRow = findByProps("ActionSheetRow")?.ActionSheetRow;
+    const FormRow = Forms?.FormRow;
+
+    if (LazyActionSheet?.openLazy) {
+      let lastSheetUserId: string | undefined;
+
+      patches.push(
+        before("openLazy", LazyActionSheet, ([component, key, sheetProps]) => {
+          try {
+            if (key === EDITOR_SHEET_KEY) return;
+
+            const sheetUserId = extractUserId(sheetProps);
+            const keyName = String(key ?? "");
+            if (
+              !sheetUserId ||
+              !/(user|profile|member|message|longpress|dm|channel|overflow)/i.test(keyName)
+            ) {
+              return;
+            }
+
+            lastSheetUserId = sheetUserId;
+
+            component?.then?.((instance: any) => {
+              if (!instance) return;
+
+              const isMemo =
+                typeof instance.default === "object" &&
+                typeof instance.default?.type === "function";
+              const targetObj = isMemo ? instance.default : instance;
+              const targetKey = isMemo ? "type" : "default";
+              const targetFn = targetObj?.[targetKey];
+
+              if (typeof targetFn !== "function" || patchedSheets.has(targetFn)) return;
+              patchedSheets.add(targetFn);
+
+              patches.push(
+                after(targetKey, targetObj, (args, res) => {
+                  try {
+                    const uid = extractUserId(args?.[0]) ?? lastSheetUserId;
+                    if (!uid || !res) return;
+
+                    const rowContainer = findInReactTree(res, (node: any) => {
+                      const kids = node?.props?.children;
+                      if (!Array.isArray(kids) || Object.isFrozen(kids)) return false;
+                      return kids.some(
+                        (c: any) =>
+                          (ActionSheetRow && c?.type === ActionSheetRow) ||
+                          c?.type?.name === "ActionSheetRow" ||
+                          c?.type?.displayName === "ActionSheetRow" ||
+                          (FormRow && c?.type === FormRow) ||
+                          typeof c?.props?.label === "string"
+                      );
+                    });
+
+                    if (!rowContainer) return;
+
+                    const alreadyAdded = rowContainer.props.children.some(
+                      (c: any) => c?.key === "local-profile-override-btn"
+                    );
+                    if (alreadyAdded) return;
+
+                    const RowComponent = ActionSheetRow ?? FormRow;
+                    if (!RowComponent) return;
+
+                    const openEditor = () => {
+                      LazyActionSheet.hideActionSheet?.();
+                      setTimeout(() => {
+                        LazyActionSheet.openLazy(
+                          Promise.resolve({ default: QuickEditSheet }),
+                          EDITOR_SHEET_KEY,
+                          { userId: uid }
+                        );
+                      }, 150);
+                    };
+
+                    rowContainer.props.children.push(
+                      React.createElement(RowComponent, {
+                        key: "local-profile-override-btn",
+                        label: "Edit Local Profile",
+                        onPress: openEditor,
+                      })
+                    );
+                  } catch {
+                    // Never crash Discord menus
+                  }
+                })
+              );
+            });
+          } catch {
+            // Never block openLazy
+          }
+        })
+      );
+    }
+  },
+
+  onUnload() {
+    for (const unpatch of patches) unpatch();
+    patches.length = 0;
+    clearOverrideCache();
+  },
+
+  settings: Settings,
+};
