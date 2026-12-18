@@ -616,4 +616,335 @@ function UserEditorPanel({ initialUserId = "", lockUserId = false, onDone }: Edi
                 style={styles.smallBtn}
                 onPress={() => setBannerUrl("")}
               >
-                <Text styl
+                <Text style={styles.smallBtnText}>Reset Banner Image</Text>
+              </TouchableOpacity>
+            </View>
+            <FormDivider />
+            <FormInput
+              title="Banner Colour (Hex)"
+              placeholder="e.g. #5865F2 (blank = default)"
+              value={bannerColor}
+              onChange={setBannerColor}
+            />
+            <View style={styles.colorRow}>
+              <View
+                style={[
+                  styles.colorSwatch,
+                  { backgroundColor: resolvedBannerColor ?? "#000000" },
+                ]}
+              />
+              <Text style={{ color: "#B5BAC1", flex: 1 }}>
+                {resolvedBannerColor ?? "Default"}
+              </Text>
+              <TouchableOpacity
+                style={styles.smallBtn}
+                onPress={() => setBannerColor("")}
+              >
+                <Text style={styles.smallBtnText}>Reset Colour</Text>
+              </TouchableOpacity>
+            </View>
+            <FormDivider />
+            <FormSwitchRow
+              label="Hide server banners"
+              value={hideServerBanners}
+              onValueChange={(v) => {
+                setHideServerBanners(v);
+                if (v) setPreferServerBanner(false);
+              }}
+            />
+            <FormDivider />
+            <FormSwitchRow
+              label="Prefer server banners over the override"
+              value={preferServerBanner}
+              onValueChange={(v) => {
+                setPreferServerBanner(v);
+                if (v) setHideServerBanners(false);
+              }}
+            />
+          </FormSection>
+
+          <FormSection title="Nitro Profile Theme Override">
+            <FormSwitchRow
+              label="Override Nitro profile theme"
+              subLabel="Strip their Nitro gradient (leave colours blank) or replace it below"
+              value={overrideNitroTheme}
+              onValueChange={setOverrideNitroTheme}
+            />
+            <FormDivider />
+            <FormInput
+              title="Nitro Theme Primary (Hex)"
+              placeholder="e.g. #1A1B26 (replaces top/primary Nitro colour)"
+              value={themePrimaryColor}
+              onChange={setThemePrimaryColor}
+            />
+            <View style={styles.colorRow}>
+              <View
+                style={[
+                  styles.colorSwatch,
+                  { backgroundColor: resolvedThemePrimary ?? "#000000" },
+                ]}
+              />
+              <Text style={{ color: "#B5BAC1", flex: 1 }}>
+                {resolvedThemePrimary ?? "Not set"}
+              </Text>
+              <TouchableOpacity
+                style={styles.smallBtn}
+                onPress={() => setThemePrimaryColor("")}
+              >
+                <Text style={styles.smallBtnText}>Reset</Text>
+              </TouchableOpacity>
+            </View>
+            <FormDivider />
+            <FormInput
+              title="Nitro Theme Accent (Hex)"
+              placeholder="e.g. #7AA2F7 (replaces bottom/accent Nitro colour)"
+              value={themeAccentColor}
+              onChange={setThemeAccentColor}
+            />
+            <View style={styles.colorRow}>
+              <View
+                style={[
+                  styles.colorSwatch,
+                  { backgroundColor: resolvedThemeAccent ?? "#000000" },
+                ]}
+              />
+              <Text style={{ color: "#B5BAC1", flex: 1 }}>
+                {resolvedThemeAccent ?? "Not set"}
+              </Text>
+              <TouchableOpacity
+                style={styles.smallBtn}
+                onPress={() => setThemeAccentColor("")}
+              >
+                <Text style={styles.smallBtnText}>Reset</Text>
+              </TouchableOpacity>
+            </View>
+          </FormSection>
+        </>
+      ) : null}
+
+      {tab === "profile" ? (
+        <>
+          <FormSection title="DM List">
+            <FormSwitchRow
+              label="Bury chat at bottom of DMs"
+              subLabel="Always keep this user's DM pushed to the bottom of your DM list"
+              value={buryDm}
+              onValueChange={setBuryDm}
+            />
+          </FormSection>
+
+          <FormSection title="Pronouns">
+            <FormInput
+              title="Pronouns"
+              placeholder="Enter pronouns"
+              value={pronouns}
+              onChange={setPronouns}
+            />
+          </FormSection>
+
+          <FormSection title="Add From the Shop">
+            <FormInput
+              title="Shop link or SKU ID"
+              placeholder="https://discord.com/shop#itemSkuId=1447609132763975690"
+              value={shopInput}
+              onChange={setShopInput}
+            />
+            <View style={styles.colorRow}>
+              <TouchableOpacity
+                style={styles.smallBtnPrimary}
+                onPress={handleApplyShopItem}
+              >
+                <Text style={styles.smallBtnText}>
+                  {shopLoading ? "Loading..." : "Apply Item"}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </FormSection>
+
+          <FormSection title="Cosmetic Overrides (Tap to Clear)">
+            <FormRow
+              label="Avatar Decoration"
+              subLabel={
+                avatarDecoration?.name ??
+                avatarDecoration?.asset ??
+                (decorationUrl.trim() ? decorationUrl.trim() : "Discord default")
+              }
+              onPress={() => {
+                setAvatarDecoration(undefined);
+                setDecorationUrl("");
+                showToast("Cleared Avatar Decoration");
+              }}
+            />
+            <FormDivider />
+            <FormInput
+              title="Or Custom Decoration URL / Asset Hash"
+              placeholder="https://.../frame.png or a_62ebcb27..."
+              value={decorationUrl}
+              onChange={(val) => {
+                setDecorationUrl(val);
+                if (val.trim()) setAvatarDecoration(undefined);
+              }}
+            />
+            <FormDivider />
+            <FormRow
+              label="Profile Effect"
+              subLabel={profileEffectName || profileEffectId || "Discord default"}
+              onPress={() => {
+                setProfileEffectId("");
+                setProfileEffectName("");
+                showToast("Cleared Profile Effect");
+              }}
+            />
+            <FormDivider />
+            <FormRow
+              label="Nameplate"
+              subLabel={nameplate?.label ?? nameplate?.asset ?? "Discord default"}
+              onPress={() => {
+                setNameplate(undefined);
+                showToast("Cleared Nameplate");
+              }}
+            />
+            <FormDivider />
+            <FormRow
+              label="Profile Frame"
+              subLabel={profileFrame?.name ?? profileFrame?.id ?? "Discord default"}
+              onPress={() => {
+                setProfileFrame(undefined);
+                showToast("Cleared Profile Frame");
+              }}
+            />
+          </FormSection>
+
+          <FormSection title="Copy From a User">
+            <FormInput
+              title="Source User ID"
+              placeholder="Paste another user's ID to copy their cosmetics"
+              value={copySourceId}
+              onChange={setCopySourceId}
+              keyboardType="numeric"
+            />
+            <View style={styles.colorRow}>
+              <TouchableOpacity
+                style={styles.smallBtn}
+                onPress={handleCopyFromUser}
+              >
+                <Text style={styles.smallBtnText}>Copy Cosmetics</Text>
+              </TouchableOpacity>
+            </View>
+          </FormSection>
+
+          <FormSection title="Message Tag">
+            <View style={styles.chipRow}>
+              {TAG_OPTIONS.map((opt) => {
+                const active = messageTag === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    style={[styles.chip, active && styles.chipActive]}
+                    onPress={() => setMessageTag(opt.key)}
+                  >
+                    <Text style={styles.smallBtnText}>{opt.label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </FormSection>
+        </>
+      ) : null}
+
+      <View style={styles.footerRow}>
+        <TouchableOpacity style={styles.resetBtn} onPress={handleResetAll}>
+          <Text style={styles.footerBtnText}>Reset All</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.saveBtn} onPress={handleSave}>
+          <Text style={styles.footerBtnText}>Save</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
+export function QuickEditSheet({ userId }: { userId: string }) {
+  useProxy(storage);
+  storage.overrides ??= {};
+
+  const UserStore = findByStoreName("UserStore");
+  const targetUser = UserStore?.getUser?.(userId);
+  const userLabel = targetUser?.username ? targetUser.username : userId;
+
+  const LazyActionSheet = findByProps("openLazy", "hideActionSheet");
+  const ActionSheet = findByProps("ActionSheet")?.ActionSheet;
+  const Wrapper = ActionSheet ?? View;
+
+  return (
+    <Wrapper>
+      <ScrollView
+        style={{ maxHeight: 580 }}
+        keyboardShouldPersistTaps="handled"
+      >
+        <FormSection title={`Edit User ${userLabel}`}>
+          <UserEditorPanel
+            initialUserId={userId}
+            lockUserId
+            onDone={() => LazyActionSheet?.hideActionSheet?.()}
+          />
+        </FormSection>
+      </ScrollView>
+    </Wrapper>
+  );
+}
+
+export default function Settings() {
+  useProxy(storage);
+  storage.overrides ??= {};
+
+  const [selectedId, setSelectedId] = React.useState("");
+  const entries = Object.entries(storage.overrides as Record<string, UserOverride>);
+
+  const summarize = (entry: UserOverride) => {
+    const parts: string[] = [];
+    if (entry.buryDm) parts.push("Buried DM");
+    if (entry.displayName) parts.push("Name");
+    if (entry.usernameColor) parts.push("Colour");
+    if (entry.avatarUrl || entry.useDefaultAvatar) parts.push("Avatar");
+    if (entry.bannerUrl || entry.bannerColor) parts.push("Banner");
+    if (entry.overrideNitroTheme || entry.themePrimaryColor || entry.themeAccentColor) {
+      parts.push("Nitro Theme");
+    }
+    if (entry.avatarDecoration || entry.decorationUrl) parts.push("Decor");
+    if (entry.profileEffectId) parts.push("Effect");
+    if (entry.nameplate) parts.push("Nameplate");
+    if (entry.profileFrame) parts.push("Frame");
+    if (entry.pronouns) parts.push("Pronouns");
+    return parts.join(" · ") || "Custom";
+  };
+
+  return (
+    <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
+      <UserEditorPanel
+        initialUserId={selectedId}
+        onDone={() => setSelectedId("")}
+      />
+
+      <FormSection title={`Saved Overrides (${entries.length})`}>
+        {entries.length === 0 ? (
+          <FormRow label="No overrides saved yet" />
+        ) : (
+          entries.map(([id, entry]) => (
+            <React.Fragment key={id}>
+              <FormRow
+                label={entry.displayName ? `${entry.displayName} (${id})` : id}
+                subLabel={`Active: ${summarize(entry)}`}
+                onPress={() => {
+                  setSelectedId(id);
+                  showToast(`Loaded ${id} into editor`);
+                }}
+              />
+              <FormDivider />
+            </React.Fragment>
+          ))
+        )}
+      </FormSection>
+    </ScrollView>
+  );
+}
