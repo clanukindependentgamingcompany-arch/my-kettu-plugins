@@ -42,16 +42,20 @@ export interface UserOverride {
   hideServerAvatars?: boolean;
   preferServerAvatar?: boolean;
 
-  // Banner tab
+  // Banner & Theme tab
   bannerUrl?: string;
   bannerColor?: string;
+  overrideNitroTheme?: boolean;
+  themePrimaryColor?: string;
+  themeAccentColor?: string;
   hideServerBanners?: boolean;
   preferServerBanner?: boolean;
 
-  // Profile tab
+  // Profile & DM tab
+  buryDm?: boolean;
   pronouns?: string;
-  decorationUrl?: string; // Custom image URL/data URI or raw hash
-  avatarDecoration?: AvatarDecorationOverride; // Resolved official shop decoration
+  decorationUrl?: string;
+  avatarDecoration?: AvatarDecorationOverride;
   profileEffectId?: string;
   profileEffectName?: string;
   nameplate?: NameplateOverride;
@@ -83,10 +87,33 @@ const userCloneCache = new Map<string, { raw: any; sig: string; clone: any }>();
 const memberCloneCache = new Map<string, { raw: any; sig: string; clone: any }>();
 const profileCloneCache = new Map<string, { raw: any; sig: string; clone: any }>();
 
+// Referentially stable caches for DM list sorting so useStateFromStores never loops
+let dmIdsCache: { raw: any; sig: string; result: any } | null = null;
+let dmSortedCache: { raw: any; sig: string; result: any } | null = null;
+let channelSortedCache: { raw: any; sig: string; result: any } | null = null;
+
 export function clearOverrideCache() {
   userCloneCache.clear();
   memberCloneCache.clear();
   profileCloneCache.clear();
+  dmIdsCache = null;
+  dmSortedCache = null;
+  channelSortedCache = null;
+
+  // Gently prompt Flux stores to re-read patched values without requiring a restart
+  const storeNames = [
+    "UserStore",
+    "GuildMemberStore",
+    "UserProfileStore",
+    "PrivateChannelSortStore",
+  ];
+  for (const name of storeNames) {
+    try {
+      findByStoreName(name)?.emitChange?.();
+    } catch {
+      // Ignore if store does not expose emitChange
+    }
+  }
 }
 
 export function normalizeHexColor(input?: string): string | undefined {
@@ -152,6 +179,65 @@ function getOverride(target: any): UserOverride | undefined {
   return storage.overrides?.[id];
 }
 
+function getBuriedUserIds(): Set<string> {
+  const set = new Set<string>();
+  const overrides = storage.overrides as Record<string, UserOverride> | undefined;
+  if (!overrides) return set;
+  for (const [uid, entry] of Object.entries(overrides)) {
+    if (entry?.buryDm) set.add(uid);
+  }
+  return set;
+}
+
+function isChannelBuried(
+  channelOrId: any,
+  buriedUsers: Set<string>,
+  ChannelStore: any
+): boolean {
+  if (buriedUsers.size === 0 || !channelOrId) return false;
+  const ch =
+    typeof channelOrId === "string"
+      ? ChannelStore?.getChannel?.(channelOrId)
+      : channelOrId;
+  if (!ch) return false;
+
+  const recipients = ch.recipients ?? ch.rawRecipients;
+  if (!Array.isArray(recipients) || recipients.length !== 1) return false;
+
+  const r = recipients[0];
+  const uid = typeof r === "string" ? r : r?.id;
+  return Boolean(uid && buriedUsers.has(uid));
+}
+
+function reorderDmList(
+  list: any[],
+  ChannelStore: any,
+  cacheRef: { raw: any; sig: string; result: any } | null
+): { next: any[]; cache: { raw: any; sig: string; result: any } | null } {
+  const buriedUsers = getBuriedUserIds();
+  if (buriedUsers.size === 0) {
+    return { next: list, cache: null };
+  }
+
+  const sig = Array.from(buriedUsers).sort().join(",");
+  if (cacheRef && cacheRef.raw === list && cacheRef.sig === sig) {
+    return { next: cacheRef.result, cache: cacheRef };
+  }
+
+  const normal: any[] = [];
+  const buried: any[] = [];
+  for (const item of list) {
+    if (isChannelBuried(item, buriedUsers, ChannelStore)) {
+      buried.push(item);
+    } else {
+      normal.push(item);
+    }
+  }
+
+  const result = buried.length > 0 ? [...normal, ...buried] : list;
+  return { next: result, cache: { raw: list, sig, result } };
+}
+
 function buildDecorationData(userId: string, override: UserOverride) {
   if (override.avatarDecoration?.asset) {
     return {
@@ -202,7 +288,6 @@ function parseCollectibleProduct(product: any, fallbackSkuId: string): ResolvedS
 
   pushProduct(product);
 
-  // Fallback if API returned a flat item object without items[]
   if (collectedItems.length === 0 && (product.asset || product.effects || product.palette)) {
     collectedItems.push({
       item: product,
@@ -218,7 +303,6 @@ function parseCollectibleProduct(product: any, fallbackSkuId: string): ResolvedS
     const asset = typeof item.asset === "string" ? item.asset : undefined;
     const label = item.label ?? item.title ?? parentName;
 
-    // Nameplate (type 2 or asset path contains nameplates/ or has palette)
     if (
       itemType === 2 ||
       (asset && asset.includes("nameplates/")) ||
@@ -236,20 +320,20 @@ function parseCollectibleProduct(product: any, fallbackSkuId: string): ResolvedS
       }
     }
 
-    // Profile Effect (type 1 or has effects / thumbnail preview)
     if (
       itemType === 1 ||
       Array.isArray(item.effects) ||
       Boolean(item.thumbnailPreviewSrc ?? item.thumbnail_preview_src)
     ) {
-      const effectId = String(item.id ?? item.profile_effect_id ?? item.profileEffectId ?? itemSku);
+      const effectId = String(
+        item.id ?? item.profile_effect_id ?? item.profileEffectId ?? itemSku
+      );
       patch.profileEffectId = effectId;
       patch.profileEffectName = label ?? effectId;
       appliedLabels.push(`Profile Effect: ${patch.profileEffectName}`);
       continue;
     }
 
-    // Avatar Decoration (type 0 or standard decoration asset hash)
     if (
       itemType === 0 ||
       (asset && !asset.includes("/") && OFFICIAL_ASSET_REGEX.test(asset))
@@ -266,7 +350,6 @@ function parseCollectibleProduct(product: any, fallbackSkuId: string): ResolvedS
       }
     }
 
-    // Profile Frame (type 3 / 4 or frame fields)
     if (itemType === 3 || itemType === 4 || item.frame_id || item.frameId || asset) {
       patch.profileFrame = {
         skuId: itemSku,
@@ -301,7 +384,6 @@ export async function resolveShopSku(input: string): Promise<ResolvedShopResult>
     };
   }
 
-  // 1. Check local Discord shop stores first
   try {
     const storeNames = ["CollectiblesCategoryStore", "CollectiblesShopStore", "CollectiblesStore"];
     for (const storeName of storeNames) {
@@ -319,7 +401,6 @@ export async function resolveShopSku(input: string): Promise<ResolvedShopResult>
     // Fall through to authenticated REST API
   }
 
-  // 2. Fetch directly from Discord's collectibles product endpoint using your session
   try {
     const http =
       findByProps("getAPIBaseURL", "get") ??
@@ -415,7 +496,7 @@ export function copyCosmeticsFromUser(sourceUserId: string): Partial<UserOverrid
       skuId: String(frame.skuId ?? frame.id),
       id: String(frame.id ?? frame.skuId),
       asset: frame.asset,
-      name: `Copied Frame`,
+      name: "Copied Frame",
     };
     foundAny = true;
   }
@@ -471,6 +552,54 @@ export default {
     storage.overrides ??= {};
 
     const UserStore = findByStoreName("UserStore");
+    const ChannelStore = findByStoreName("ChannelStore");
+    const PrivateChannelSortStore = findByStoreName("PrivateChannelSortStore");
+
+    // 0. Bury DM chats to the bottom of the DM list
+    if (PrivateChannelSortStore?.getPrivateChannelIds) {
+      patches.push(
+        after("getPrivateChannelIds", PrivateChannelSortStore, (_, res) => {
+          try {
+            if (!Array.isArray(res)) return res;
+            const { next, cache } = reorderDmList(res, ChannelStore, dmIdsCache);
+            dmIdsCache = cache;
+            return next;
+          } catch {
+            return res;
+          }
+        })
+      );
+    }
+
+    if (PrivateChannelSortStore?.getSortedChannels) {
+      patches.push(
+        after("getSortedChannels", PrivateChannelSortStore, (_, res) => {
+          try {
+            if (!Array.isArray(res)) return res;
+            const { next, cache } = reorderDmList(res, ChannelStore, dmSortedCache);
+            dmSortedCache = cache;
+            return next;
+          } catch {
+            return res;
+          }
+        })
+      );
+    }
+
+    if (ChannelStore?.getSortedPrivateChannels) {
+      patches.push(
+        after("getSortedPrivateChannels", ChannelStore, (_, res) => {
+          try {
+            if (!Array.isArray(res)) return res;
+            const { next, cache } = reorderDmList(res, ChannelStore, channelSortedCache);
+            channelSortedCache = cache;
+            return next;
+          } catch {
+            return res;
+          }
+        })
+      );
+    }
 
     // 1. Avatar URL & Source patches
     const avatarUrlMod = findByProps("getUserAvatarURL");
@@ -534,461 +663,4 @@ export default {
           try {
             return resolveGuildAvatar(member, res, true);
           } catch {
-            return res;
-          }
-        })
-      );
-    }
-
-    // 2. Banner URL patches
-    const bannerUrlMod = findByProps("getUserBannerURL");
-    const guildBannerUrlMod = findByProps("getGuildMemberBannerURL");
-    const hasBannerPatch = Boolean(bannerUrlMod?.getUserBannerURL);
-
-    if (bannerUrlMod?.getUserBannerURL) {
-      patches.push(
-        after("getUserBannerURL", bannerUrlMod, ([arg], res) => {
-          try {
-            const override = getOverride(arg);
-            const url = override?.bannerUrl?.trim();
-            return url || res;
-          } catch {
-            return res;
-          }
-        })
-      );
-    }
-
-    if (guildBannerUrlMod?.getGuildMemberBannerURL) {
-      patches.push(
-        after("getGuildMemberBannerURL", guildBannerUrlMod, ([arg], res) => {
-          try {
-            const override = getOverride(arg);
-            if (!override) return res;
-            if (override.hideServerBanners) {
-              return override.bannerUrl?.trim() || undefined;
-            }
-            const hasRealServerBanner = Boolean(
-              arg?.banner && arg.banner !== "custom_local_banner"
-            );
-            if (override.preferServerBanner && hasRealServerBanner) return res;
-            return override.bannerUrl?.trim() || res;
-          } catch {
-            return res;
-          }
-        })
-      );
-    }
-
-    // 3. Avatar Decoration URL resolver (only intercepts custom URLs; official hashes use Discord CDN)
-    const decorUrlMod = findByProps("getAvatarDecorationURL");
-    if (decorUrlMod?.getAvatarDecorationURL) {
-      patches.push(
-        after("getAvatarDecorationURL", decorUrlMod, (args, res) => {
-          try {
-            const decor = args[0]?.avatarDecoration ?? args[0];
-            if (
-              decor?.skuId === CUSTOM_DECOR_SKU &&
-              typeof decor.asset === "string" &&
-              decor.asset.startsWith(CUSTOM_DECOR_PREFIX)
-            ) {
-              const userId = decor.asset.slice(CUSTOM_DECOR_PREFIX.length);
-              const customUrl = getOverride(userId)?.decorationUrl?.trim();
-              if (customUrl) return customUrl;
-            }
-          } catch {
-            // Fall back
-          }
-          return res;
-        })
-      );
-    }
-
-    // 4. UserStore.getUser patch
-    if (UserStore?.getUser) {
-      patches.push(
-        after("getUser", UserStore, ([userId], user) => {
-          try {
-            if (!user || typeof user !== "object") return user;
-            const override = getOverride(userId);
-            if (!override) return user;
-
-            const customName = override.displayName?.trim() || "";
-            const customAvatar = override.avatarUrl?.trim() || "";
-            const decorData = buildDecorationData(userId, override);
-            const accentInt = hexToInt(override.bannerColor);
-            const nameplate = override.nameplate;
-            const frame = override.profileFrame;
-            const tagMode = override.messageTag ?? "default";
-
-            const sig = JSON.stringify([
-              customName,
-              Boolean(customAvatar),
-              Boolean(override.useDefaultAvatar),
-              decorData?.asset ?? "",
-              decorData?.skuId ?? "",
-              accentInt ?? "",
-              nameplate?.asset ?? "",
-              frame?.id ?? "",
-              tagMode,
-            ]);
-
-            const cached = userCloneCache.get(userId);
-            if (cached && cached.raw === user && cached.sig === sig) {
-              return cached.clone;
-            }
-
-            const changes: Record<string, any> = {};
-            if (customName) changes.globalName = customName;
-
-            if (override.useDefaultAvatar) {
-              changes.avatar = null;
-            } else if (customAvatar && !user.avatar && hasAvatarPatch) {
-              changes.avatar = "custom_local_avatar";
-            }
-
-            if (accentInt !== undefined) {
-              changes.accentColor = accentInt;
-            }
-
-            if (decorData) {
-              changes.avatarDecorationData = decorData;
-            }
-
-            if (nameplate || frame) {
-              const existingCollectibles =
-                user.collectibles && typeof user.collectibles === "object"
-                  ? user.collectibles
-                  : {};
-              changes.collectibles = {
-                ...existingCollectibles,
-                ...(nameplate ? { nameplate } : {}),
-                ...(frame ? { profileFrame: frame } : {}),
-              };
-            }
-
-            if (tagMode === "bot") {
-              changes.bot = true;
-              changes.system = false;
-            } else if (tagMode === "system") {
-              changes.bot = true;
-              changes.system = true;
-            } else if (tagMode === "none") {
-              changes.bot = false;
-              changes.system = false;
-            }
-
-            if (Object.keys(changes).length === 0) return user;
-
-            const clone = safeClone(user, changes);
-            userCloneCache.set(userId, { raw: user, sig, clone });
-            return clone;
-          } catch {
-            return user;
-          }
-        })
-      );
-    }
-
-    // 5. GuildMemberStore patches (nicknames, role colors, server avatars, decorations, nameplates)
-    const GuildMemberStore = findByStoreName("GuildMemberStore");
-
-    const shouldApplyNick = (override: UserOverride, realNick: any): string | null | undefined => {
-      const customName = override.displayName?.trim();
-      if (override.hideServerNicknames) {
-        return customName || null;
-      }
-      if (override.preferServerNicknames && realNick) {
-        return undefined; // Keep server nick
-      }
-      // Respect legacy toggle if user didn't explicitly set preferServerNicknames
-      if (override.overrideServerNick === false && realNick) {
-        return undefined;
-      }
-      return customName || undefined;
-    };
-
-    if (GuildMemberStore?.getNick) {
-      patches.push(
-        after("getNick", GuildMemberStore, ([, userId], res) => {
-          try {
-            const override = getOverride(userId);
-            if (!override) return res;
-            const next = shouldApplyNick(override, res);
-            return next === undefined ? res : next;
-          } catch {
-            return res;
-          }
-        })
-      );
-    }
-
-    if (GuildMemberStore?.getMember) {
-      patches.push(
-        after("getMember", GuildMemberStore, ([guildId, userId], member) => {
-          try {
-            if (!member || typeof member !== "object") return member;
-            const override = getOverride(userId);
-            if (!override) return member;
-
-            const nextNick = shouldApplyNick(override, member.nick);
-            const normColor = normalizeHexColor(override.usernameColor);
-            const applyColor = Boolean(
-              normColor && (override.overrideRoleColors || !member.colorString)
-            );
-            const decorData = buildDecorationData(userId, override);
-            const clearServerAvatar = Boolean(
-              override.hideServerAvatars || override.useDefaultAvatar
-            );
-            const nameplate = override.nameplate;
-
-            const sig = JSON.stringify([
-              nextNick ?? "__keep__",
-              applyColor ? normColor : "",
-              decorData?.asset ?? "",
-              clearServerAvatar,
-              nameplate?.asset ?? "",
-            ]);
-
-            const key = `${guildId}:${userId}`;
-            const cached = memberCloneCache.get(key);
-            if (cached && cached.raw === member && cached.sig === sig) {
-              return cached.clone;
-            }
-
-            const changes: Record<string, any> = {};
-            if (nextNick !== undefined) changes.nick = nextNick;
-            if (applyColor && normColor) {
-              changes.colorString = normColor;
-              changes.colorStrings = {
-                primaryColor: normColor,
-                secondaryColor: null,
-                tertiaryColor: null,
-              };
-            }
-            if (clearServerAvatar) {
-              changes.avatar = null;
-            }
-            if (decorData) {
-              changes.avatarDecorationData = decorData;
-            }
-            if (nameplate) {
-              const existingCollectibles =
-                member.collectibles && typeof member.collectibles === "object"
-                  ? member.collectibles
-                  : {};
-              changes.collectibles = {
-                ...existingCollectibles,
-                nameplate,
-              };
-            }
-
-            if (Object.keys(changes).length === 0) return member;
-
-            const clone = safeClone(member, changes);
-            memberCloneCache.set(key, { raw: member, sig, clone });
-            return clone;
-          } catch {
-            return member;
-          }
-        })
-      );
-    }
-
-    // 6. UserProfileStore patches (banners, banner color, pronouns, profile effects, profile frames)
-    const UserProfileStore = findByStoreName("UserProfileStore");
-
-    const patchProfileObject = (
-      cacheKey: string,
-      userId: string,
-      profile: any,
-      isGuildProfile: boolean
-    ) => {
-      if (!profile || typeof profile !== "object") return profile;
-      const override = getOverride(userId);
-      if (!override) return profile;
-
-      const pronouns = override.pronouns?.trim() || "";
-      const bannerUrl = override.bannerUrl?.trim() || "";
-      const accentInt = hexToInt(override.bannerColor);
-      const effectId = override.profileEffectId?.trim() || "";
-      const frame = override.profileFrame;
-
-      const sig = JSON.stringify([
-        pronouns,
-        Boolean(bannerUrl),
-        Boolean(override.hideServerBanners),
-        Boolean(override.preferServerBanner),
-        accentInt ?? "",
-        effectId,
-        frame?.id ?? "",
-      ]);
-
-      const cached = profileCloneCache.get(cacheKey);
-      if (cached && cached.raw === profile && cached.sig === sig) {
-        return cached.clone;
-      }
-
-      const changes: Record<string, any> = {};
-      if (pronouns) changes.pronouns = pronouns;
-
-      if (isGuildProfile && override.hideServerBanners) {
-        changes.banner = null;
-      } else if (bannerUrl && hasBannerPatch) {
-        const keepGuildBanner =
-          isGuildProfile && override.preferServerBanner && Boolean(profile.banner);
-        if (!keepGuildBanner && !profile.banner) {
-          changes.banner = "custom_local_banner";
-        }
-      }
-
-      if (accentInt !== undefined) {
-        changes.accentColor = accentInt;
-      }
-
-      if (effectId) {
-        changes.profileEffectId = effectId;
-        changes.profileEffect = { id: effectId };
-      }
-
-      if (frame) {
-        changes.profileFrame = frame;
-      }
-
-      if (Object.keys(changes).length === 0) return profile;
-
-      const clone = safeClone(profile, changes);
-      profileCloneCache.set(cacheKey, { raw: profile, sig, clone });
-      return clone;
-    };
-
-    if (UserProfileStore?.getUserProfile) {
-      patches.push(
-        after("getUserProfile", UserProfileStore, ([userId], profile) => {
-          try {
-            return patchProfileObject(`u:${userId}`, userId, profile, false);
-          } catch {
-            return profile;
-          }
-        })
-      );
-    }
-
-    if (UserProfileStore?.getGuildMemberProfile) {
-      patches.push(
-        after("getGuildMemberProfile", UserProfileStore, ([userId, guildId], profile) => {
-          try {
-            return patchProfileObject(`g:${guildId}:${userId}`, userId, profile, true);
-          } catch {
-            return profile;
-          }
-        })
-      );
-    }
-
-    // 7. Long-press / profile menu "Edit Local Profile" button
-    const LazyActionSheet = findByProps("openLazy", "hideActionSheet");
-    const ActionSheetRow = findByProps("ActionSheetRow")?.ActionSheetRow;
-    const FormRow = Forms?.FormRow;
-
-    if (LazyActionSheet?.openLazy) {
-      let lastSheetUserId: string | undefined;
-
-      patches.push(
-        before("openLazy", LazyActionSheet, ([component, key, sheetProps]) => {
-          try {
-            if (key === EDITOR_SHEET_KEY) return;
-
-            const sheetUserId = extractUserId(sheetProps);
-            const keyName = String(key ?? "");
-            if (
-              !sheetUserId ||
-              !/(user|profile|member|message|longpress|dm|channel|overflow)/i.test(keyName)
-            ) {
-              return;
-            }
-
-            lastSheetUserId = sheetUserId;
-
-            component?.then?.((instance: any) => {
-              if (!instance) return;
-
-              const isMemo =
-                typeof instance.default === "object" &&
-                typeof instance.default?.type === "function";
-              const targetObj = isMemo ? instance.default : instance;
-              const targetKey = isMemo ? "type" : "default";
-              const targetFn = targetObj?.[targetKey];
-
-              if (typeof targetFn !== "function" || patchedSheets.has(targetFn)) return;
-              patchedSheets.add(targetFn);
-
-              patches.push(
-                after(targetKey, targetObj, (args, res) => {
-                  try {
-                    const uid = extractUserId(args?.[0]) ?? lastSheetUserId;
-                    if (!uid || !res) return;
-
-                    const rowContainer = findInReactTree(res, (node: any) => {
-                      const kids = node?.props?.children;
-                      if (!Array.isArray(kids) || Object.isFrozen(kids)) return false;
-                      return kids.some(
-                        (c: any) =>
-                          (ActionSheetRow && c?.type === ActionSheetRow) ||
-                          c?.type?.name === "ActionSheetRow" ||
-                          c?.type?.displayName === "ActionSheetRow" ||
-                          (FormRow && c?.type === FormRow) ||
-                          typeof c?.props?.label === "string"
-                      );
-                    });
-
-                    if (!rowContainer) return;
-
-                    const alreadyAdded = rowContainer.props.children.some(
-                      (c: any) => c?.key === "local-profile-override-btn"
-                    );
-                    if (alreadyAdded) return;
-
-                    const RowComponent = ActionSheetRow ?? FormRow;
-                    if (!RowComponent) return;
-
-                    const openEditor = () => {
-                      LazyActionSheet.hideActionSheet?.();
-                      setTimeout(() => {
-                        LazyActionSheet.openLazy(
-                          Promise.resolve({ default: QuickEditSheet }),
-                          EDITOR_SHEET_KEY,
-                          { userId: uid }
-                        );
-                      }, 150);
-                    };
-
-                    rowContainer.props.children.push(
-                      React.createElement(RowComponent, {
-                        key: "local-profile-override-btn",
-                        label: "Edit Local Profile",
-                        onPress: openEditor,
-                      })
-                    );
-                  } catch {
-                    // Never crash Discord menus
-                  }
-                })
-              );
-            });
-          } catch {
-            // Never block openLazy
-          }
-        })
-      );
-    }
-  },
-
-  onUnload() {
-    for (const unpatch of patches) unpatch();
-    patches.length = 0;
-    clearOverrideCache();
-  },
-
-  settings: Settings,
-};
+       
