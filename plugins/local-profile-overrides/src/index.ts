@@ -100,7 +100,7 @@ export function clearOverrideCache() {
   dmSortedCache = null;
   channelSortedCache = null;
 
-  // Gently prompt Flux stores to re-read patched values without requiring a restart
+  // Prompt Flux stores to re-read patched values immediately
   const storeNames = [
     "UserStore",
     "GuildMemberStore",
@@ -992,8 +992,8 @@ export default {
 
       // Override or strip Nitro 2-colour Profile Themes
       if (hasCustomTheme) {
-        const p = themePrimaryInt ?? themeAccentInt!;
-        const a = themeAccentInt ?? themePrimaryInt!;
+        const p = themePrimaryInt ?? themeAccentInt ?? 0;
+        const a = themeAccentInt ?? themePrimaryInt ?? 0;
         changes.themeColors = [p, a];
       } else if (stripNitroTheme) {
         changes.themeColors = null;
@@ -1134,7 +1134,6 @@ export default {
           }
         })
       );
-    );
     }
 
     // 8. Prefetch custom images and force an immediate UI refresh on startup
