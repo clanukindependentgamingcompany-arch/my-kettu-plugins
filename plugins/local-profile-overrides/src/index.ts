@@ -1,5 +1,5 @@
 import { findByProps, findByStoreName } from "@vendetta/metro";
-import { React } from "@vendetta/metro/common";
+import { React, ReactNative } from "@vendetta/metro/common";
 import { after, before } from "@vendetta/patcher";
 import { storage } from "@vendetta/plugin";
 import { Forms } from "@vendetta/ui/components";
@@ -1134,7 +1134,27 @@ export default {
           }
         })
       );
+    );
     }
+
+    // 8. Prefetch custom images and force an immediate UI refresh on startup
+    try {
+      const overrides = storage.overrides as Record<string, UserOverride> | undefined;
+      if (overrides && ReactNative?.Image?.prefetch) {
+        for (const entry of Object.values(overrides)) {
+          for (const url of [entry?.avatarUrl, entry?.bannerUrl, entry?.decorationUrl]) {
+            if (url && /^https?:\/\//i.test(url.trim())) {
+              Promise.resolve(ReactNative.Image.prefetch(url.trim())).catch(() => {});
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore prefetch errors
+    }
+
+    clearOverrideCache();
+    setTimeout(() => clearOverrideCache(), 400);
   },
 
   onUnload() {
