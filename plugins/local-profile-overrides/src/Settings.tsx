@@ -196,9 +196,18 @@ function UserEditorPanel({ initialUserId = "", lockUserId = false, onDone }: Edi
     existing?.preferServerAvatar ?? false
   );
 
-  // Banner tab state
+  // Banner & Nitro Theme tab state
   const [bannerUrl, setBannerUrl] = React.useState(existing?.bannerUrl ?? "");
   const [bannerColor, setBannerColor] = React.useState(existing?.bannerColor ?? "");
+  const [overrideNitroTheme, setOverrideNitroTheme] = React.useState(
+    existing?.overrideNitroTheme ?? false
+  );
+  const [themePrimaryColor, setThemePrimaryColor] = React.useState(
+    existing?.themePrimaryColor ?? ""
+  );
+  const [themeAccentColor, setThemeAccentColor] = React.useState(
+    existing?.themeAccentColor ?? ""
+  );
   const [hideServerBanners, setHideServerBanners] = React.useState(
     existing?.hideServerBanners ?? false
   );
@@ -206,7 +215,8 @@ function UserEditorPanel({ initialUserId = "", lockUserId = false, onDone }: Edi
     existing?.preferServerBanner ?? false
   );
 
-  // Profile tab state
+  // Profile & DM tab state
+  const [buryDm, setBuryDm] = React.useState(existing?.buryDm ?? false);
   const [pronouns, setPronouns] = React.useState(existing?.pronouns ?? "");
   const [decorationUrl, setDecorationUrl] = React.useState(existing?.decorationUrl ?? "");
   const [avatarDecoration, setAvatarDecoration] = React.useState<
@@ -231,7 +241,6 @@ function UserEditorPanel({ initialUserId = "", lockUserId = false, onDone }: Edi
   const [shopLoading, setShopLoading] = React.useState(false);
   const [copySourceId, setCopySourceId] = React.useState("");
 
-  // Sync editor fields whenever a different user is selected
   React.useEffect(() => {
     const entry = (initialUserId ? storage.overrides?.[initialUserId] : undefined) as
       | UserOverride
@@ -248,8 +257,12 @@ function UserEditorPanel({ initialUserId = "", lockUserId = false, onDone }: Edi
     setPreferServerAvatar(entry?.preferServerAvatar ?? false);
     setBannerUrl(entry?.bannerUrl ?? "");
     setBannerColor(entry?.bannerColor ?? "");
+    setOverrideNitroTheme(entry?.overrideNitroTheme ?? false);
+    setThemePrimaryColor(entry?.themePrimaryColor ?? "");
+    setThemeAccentColor(entry?.themeAccentColor ?? "");
     setHideServerBanners(entry?.hideServerBanners ?? false);
     setPreferServerBanner(entry?.preferServerBanner ?? false);
+    setBuryDm(entry?.buryDm ?? false);
     setPronouns(entry?.pronouns ?? "");
     setDecorationUrl(entry?.decorationUrl ?? "");
     setAvatarDecoration(entry?.avatarDecoration);
@@ -326,6 +339,8 @@ function UserEditorPanel({ initialUserId = "", lockUserId = false, onDone }: Edi
     const cleanDecorUrl = decorationUrl.trim();
     const cleanUserColor = usernameColor.trim();
     const cleanBannerColor = bannerColor.trim();
+    const cleanThemePrimary = themePrimaryColor.trim();
+    const cleanThemeAccent = themeAccentColor.trim();
 
     if (cleanAvatar && !MEDIA_URI_REGEX.test(cleanAvatar)) {
       showToast("Avatar must be an http(s) URL, data:image base64, or file:// URI");
@@ -351,6 +366,14 @@ function UserEditorPanel({ initialUserId = "", lockUserId = false, onDone }: Edi
       showToast("Banner colour must be a hex code like #5865F2");
       return;
     }
+    if (cleanThemePrimary && !normalizeHexColor(cleanThemePrimary)) {
+      showToast("Nitro Theme Primary must be a hex code like #1E1F22");
+      return;
+    }
+    if (cleanThemeAccent && !normalizeHexColor(cleanThemeAccent)) {
+      showToast("Nitro Theme Accent must be a hex code like #5865F2");
+      return;
+    }
 
     const nextOverride: UserOverride = {
       displayName: displayName.trim() || undefined,
@@ -364,8 +387,12 @@ function UserEditorPanel({ initialUserId = "", lockUserId = false, onDone }: Edi
       preferServerAvatar,
       bannerUrl: cleanBanner || undefined,
       bannerColor: normalizeHexColor(cleanBannerColor),
+      overrideNitroTheme,
+      themePrimaryColor: normalizeHexColor(cleanThemePrimary),
+      themeAccentColor: normalizeHexColor(cleanThemeAccent),
       hideServerBanners,
       preferServerBanner,
+      buryDm,
       pronouns: pronouns.trim() || undefined,
       decorationUrl: cleanDecorUrl || undefined,
       avatarDecoration,
@@ -379,7 +406,7 @@ function UserEditorPanel({ initialUserId = "", lockUserId = false, onDone }: Edi
     storage.overrides ??= {};
     storage.overrides[cleanId] = nextOverride;
     clearOverrideCache();
-    showToast(`Saved profile overrides for ${cleanId}`);
+    showToast(`Saved overrides for ${cleanId}`);
     onDone?.();
   };
 
@@ -400,8 +427,12 @@ function UserEditorPanel({ initialUserId = "", lockUserId = false, onDone }: Edi
     setPreferServerAvatar(false);
     setBannerUrl("");
     setBannerColor("");
+    setOverrideNitroTheme(false);
+    setThemePrimaryColor("");
+    setThemeAccentColor("");
     setHideServerBanners(false);
     setPreferServerBanner(false);
+    setBuryDm(false);
     setPronouns("");
     setDecorationUrl("");
     setAvatarDecoration(undefined);
@@ -416,6 +447,8 @@ function UserEditorPanel({ initialUserId = "", lockUserId = false, onDone }: Edi
 
   const resolvedUserColor = normalizeHexColor(usernameColor);
   const resolvedBannerColor = normalizeHexColor(bannerColor);
+  const resolvedThemePrimary = normalizeHexColor(themePrimaryColor);
+  const resolvedThemeAccent = normalizeHexColor(themeAccentColor);
 
   return (
     <View>
@@ -482,8 +515,8 @@ function UserEditorPanel({ initialUserId = "", lockUserId = false, onDone }: Edi
           </View>
           <FormDivider />
           <FormSwitchRow
-            label="Override server role colours"
-            subLabel="Use custom username colour even when they have a coloured role"
+            label="Override server role & Nitro name colours"
+            subLabel="Force your custom username colour over roles and Nitro styles"
             value={overrideRoleColors}
             onValueChange={setOverrideRoleColors}
           />
@@ -528,7 +561,7 @@ function UserEditorPanel({ initialUserId = "", lockUserId = false, onDone }: Edi
           </View>
           <FormInput
             title="Avatar URL or data:image base64"
-            placeholder="https://files.catbox.moe/... or data:image/webp;base64,..."
+            placeholder="https://i.postimg.cc/... or data:image/webp;base64,..."
             value={avatarUrl}
             onChange={setAvatarUrl}
           />
@@ -561,285 +594,27 @@ function UserEditorPanel({ initialUserId = "", lockUserId = false, onDone }: Edi
       ) : null}
 
       {tab === "banner" ? (
-        <FormSection title="Banner Image & Colour">
-          {bannerUrl.trim() && MEDIA_URI_REGEX.test(bannerUrl.trim()) ? (
-            <View style={{ paddingHorizontal: 16, paddingTop: 8 }}>
-              <Image
-                source={{ uri: bannerUrl.trim() }}
-                style={styles.bannerPreview}
-                resizeMode="cover"
-              />
-            </View>
-          ) : null}
-          <FormInput
-            title="Banner URL or data:image base64"
-            placeholder="https://files.catbox.moe/banner.png"
-            value={bannerUrl}
-            onChange={setBannerUrl}
-          />
-          <View style={styles.colorRow}>
-            <TouchableOpacity
-              style={styles.smallBtn}
-              onPress={() => setBannerUrl("")}
-            >
-              <Text style={styles.smallBtnText}>Reset Banner Image</Text>
-            </TouchableOpacity>
-          </View>
-          <FormDivider />
-          <FormInput
-            title="Banner Colour (Hex)"
-            placeholder="e.g. #5865F2 (blank = default)"
-            value={bannerColor}
-            onChange={setBannerColor}
-          />
-          <View style={styles.colorRow}>
-            <View
-              style={[
-                styles.colorSwatch,
-                { backgroundColor: resolvedBannerColor ?? "#000000" },
-              ]}
-            />
-            <Text style={{ color: "#B5BAC1", flex: 1 }}>
-              {resolvedBannerColor ?? "Default"}
-            </Text>
-            <TouchableOpacity
-              style={styles.smallBtn}
-              onPress={() => setBannerColor("")}
-            >
-              <Text style={styles.smallBtnText}>Reset Colour</Text>
-            </TouchableOpacity>
-          </View>
-          <FormDivider />
-          <FormSwitchRow
-            label="Hide server banners"
-            value={hideServerBanners}
-            onValueChange={(v) => {
-              setHideServerBanners(v);
-              if (v) setPreferServerBanner(false);
-            }}
-          />
-          <FormDivider />
-          <FormSwitchRow
-            label="Prefer server banners over the override"
-            value={preferServerBanner}
-            onValueChange={(v) => {
-              setPreferServerBanner(v);
-              if (v) setHideServerBanners(false);
-            }}
-          />
-        </FormSection>
-      ) : null}
-
-      {tab === "profile" ? (
         <>
-          <FormSection title="Pronouns">
+          <FormSection title="Banner Image & Colour">
+            {bannerUrl.trim() && MEDIA_URI_REGEX.test(bannerUrl.trim()) ? (
+              <View style={{ paddingHorizontal: 16, paddingTop: 8 }}>
+                <Image
+                  source={{ uri: bannerUrl.trim() }}
+                  style={styles.bannerPreview}
+                  resizeMode="cover"
+                />
+              </View>
+            ) : null}
             <FormInput
-              title="Pronouns"
-              placeholder="Enter pronouns"
-              value={pronouns}
-              onChange={setPronouns}
-            />
-          </FormSection>
-
-          <FormSection title="Add From the Shop">
-            <FormInput
-              title="Shop link or SKU ID"
-              placeholder="https://discord.com/shop#itemSkuId=1447609132763975690"
-              value={shopInput}
-              onChange={setShopInput}
-            />
-            <View style={styles.colorRow}>
-              <TouchableOpacity
-                style={styles.smallBtnPrimary}
-                onPress={handleApplyShopItem}
-              >
-                <Text style={styles.smallBtnText}>
-                  {shopLoading ? "Loading..." : "Apply Item"}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </FormSection>
-
-          <FormSection title="Cosmetic Overrides (Tap to Clear)">
-            <FormRow
-              label="Avatar Decoration"
-              subLabel={
-                avatarDecoration?.name ??
-                avatarDecoration?.asset ??
-                (decorationUrl.trim() ? decorationUrl.trim() : "Discord default")
-              }
-              onPress={() => {
-                setAvatarDecoration(undefined);
-                setDecorationUrl("");
-                showToast("Cleared Avatar Decoration");
-              }}
-            />
-            <FormDivider />
-            <FormInput
-              title="Or Custom Decoration URL / Asset Hash"
-              placeholder="https://.../frame.png or a_62ebcb27..."
-              value={decorationUrl}
-              onChange={(val) => {
-                setDecorationUrl(val);
-                if (val.trim()) setAvatarDecoration(undefined);
-              }}
-            />
-            <FormDivider />
-            <FormRow
-              label="Profile Effect"
-              subLabel={profileEffectName || profileEffectId || "Discord default"}
-              onPress={() => {
-                setProfileEffectId("");
-                setProfileEffectName("");
-                showToast("Cleared Profile Effect");
-              }}
-            />
-            <FormDivider />
-            <FormRow
-              label="Nameplate"
-              subLabel={nameplate?.label ?? nameplate?.asset ?? "Discord default"}
-              onPress={() => {
-                setNameplate(undefined);
-                showToast("Cleared Nameplate");
-              }}
-            />
-            <FormDivider />
-            <FormRow
-              label="Profile Frame"
-              subLabel={profileFrame?.name ?? profileFrame?.id ?? "Discord default"}
-              onPress={() => {
-                setProfileFrame(undefined);
-                showToast("Cleared Profile Frame");
-              }}
-            />
-          </FormSection>
-
-          <FormSection title="Copy From a User">
-            <FormInput
-              title="Source User ID"
-              placeholder="Paste another user's ID to copy their cosmetics"
-              value={copySourceId}
-              onChange={setCopySourceId}
-              keyboardType="numeric"
+              title="Banner URL or data:image base64"
+              placeholder="https://i.postimg.cc/banner.png"
+              value={bannerUrl}
+              onChange={setBannerUrl}
             />
             <View style={styles.colorRow}>
               <TouchableOpacity
                 style={styles.smallBtn}
-                onPress={handleCopyFromUser}
+                onPress={() => setBannerUrl("")}
               >
-                <Text style={styles.smallBtnText}>Copy Cosmetics</Text>
-              </TouchableOpacity>
-            </View>
-          </FormSection>
-
-          <FormSection title="Message Tag">
-            <View style={styles.chipRow}>
-              {TAG_OPTIONS.map((opt) => {
-                const active = messageTag === opt.key;
-                return (
-                  <TouchableOpacity
-                    key={opt.key}
-                    style={[styles.chip, active && styles.chipActive]}
-                    onPress={() => setMessageTag(opt.key)}
-                  >
-                    <Text style={styles.smallBtnText}>{opt.label}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </FormSection>
-        </>
-      ) : null}
-
-      <View style={styles.footerRow}>
-        <TouchableOpacity style={styles.resetBtn} onPress={handleResetAll}>
-          <Text style={styles.footerBtnText}>Reset All</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.saveBtn} onPress={handleSave}>
-          <Text style={styles.footerBtnText}>Save</Text>
-        </TouchableOpacity>
-      </View>
-    </View>
-  );
-}
-
-export function QuickEditSheet({ userId }: { userId: string }) {
-  useProxy(storage);
-  storage.overrides ??= {};
-
-  const UserStore = findByStoreName("UserStore");
-  const targetUser = UserStore?.getUser?.(userId);
-  const userLabel = targetUser?.username ? targetUser.username : userId;
-
-  const LazyActionSheet = findByProps("openLazy", "hideActionSheet");
-  const ActionSheet = findByProps("ActionSheet")?.ActionSheet;
-  const Wrapper = ActionSheet ?? View;
-
-  return (
-    <Wrapper>
-      <ScrollView
-        style={{ maxHeight: 580 }}
-        keyboardShouldPersistTaps="handled"
-      >
-        <FormSection title={`Edit User ${userLabel}`}>
-          <UserEditorPanel
-            initialUserId={userId}
-            lockUserId
-            onDone={() => LazyActionSheet?.hideActionSheet?.()}
-          />
-        </FormSection>
-      </ScrollView>
-    </Wrapper>
-  );
-}
-
-export default function Settings() {
-  useProxy(storage);
-  storage.overrides ??= {};
-
-  const [selectedId, setSelectedId] = React.useState("");
-  const entries = Object.entries(storage.overrides as Record<string, UserOverride>);
-
-  const summarize = (entry: UserOverride) => {
-    const parts: string[] = [];
-    if (entry.displayName) parts.push("Name");
-    if (entry.usernameColor) parts.push("Colour");
-    if (entry.avatarUrl || entry.useDefaultAvatar) parts.push("Avatar");
-    if (entry.bannerUrl || entry.bannerColor) parts.push("Banner");
-    if (entry.avatarDecoration || entry.decorationUrl) parts.push("Decor");
-    if (entry.profileEffectId) parts.push("Effect");
-    if (entry.nameplate) parts.push("Nameplate");
-    if (entry.profileFrame) parts.push("Frame");
-    if (entry.pronouns) parts.push("Pronouns");
-    return parts.join(" · ") || "Custom";
-  };
-
-  return (
-    <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
-      <UserEditorPanel
-        initialUserId={selectedId}
-        onDone={() => setSelectedId("")}
-      />
-
-      <FormSection title={`Saved Overrides (${entries.length})`}>
-        {entries.length === 0 ? (
-          <FormRow label="No overrides saved yet" />
-        ) : (
-          entries.map(([id, entry]) => (
-            <React.Fragment key={id}>
-              <FormRow
-                label={entry.displayName ? `${entry.displayName} (${id})` : id}
-                subLabel={`Active: ${summarize(entry)}`}
-                onPress={() => {
-                  setSelectedId(id);
-                  showToast(`Loaded ${id} into editor`);
-                }}
-              />
-              <FormDivider />
-            </React.Fragment>
-          ))
-        )}
-      </FormSection>
-    </ScrollView>
-  );
-}
+                <Text styl
+                
