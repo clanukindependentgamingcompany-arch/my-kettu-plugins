@@ -1,3 +1,4 @@
+import { findByProps, findByStoreName } from "@vendetta/metro";
 import { React, ReactNative } from "@vendetta/metro/common";
 import { storage } from "@vendetta/plugin";
 import { useProxy } from "@vendetta/storage";
@@ -5,11 +6,175 @@ import { Forms } from "@vendetta/ui/components";
 import { showToast } from "@vendetta/ui/toasts";
 import { clearOverrideCache, type UserOverride } from "./index";
 
-const { ScrollView } = ReactNative;
+const { ScrollView, View } = ReactNative;
 const { FormSection, FormInput, FormRow, FormSwitchRow, FormDivider } = Forms;
 
 const MEDIA_URI_REGEX = /^(https?:\/\/.+|data:image\/[a-z0-9.+-]+;base64,.+|file:\/\/.+)/i;
 const OFFICIAL_ASSET_REGEX = /^(a_)?[a-f0-9]{16,64}$/i;
+
+function validateAndSave(
+  rawId: string,
+  rawName: string,
+  rawAvatar: string,
+  rawDecor: string,
+  rawEffect: string,
+  overrideServerNick: boolean
+): boolean {
+  const cleanId = rawId.trim();
+  const cleanName = rawName.trim();
+  const cleanAvatar = rawAvatar.trim();
+  const cleanDecor = rawDecor.trim();
+  const cleanEffect = rawEffect.trim();
+
+  if (!/^\d{17,20}$/.test(cleanId)) {
+    showToast("Enter a valid 17–20 digit Discord User ID");
+    return false;
+  }
+
+  if (!cleanName && !cleanAvatar && !cleanDecor && !cleanEffect) {
+    showToast("Fill in at least one override field");
+    return false;
+  }
+
+  if (cleanAvatar && !MEDIA_URI_REGEX.test(cleanAvatar)) {
+    showToast("PFP must be an http(s) URL, data:image base64 URI, or file:// URI");
+    return false;
+  }
+
+  if (
+    cleanDecor &&
+    !MEDIA_URI_REGEX.test(cleanDecor) &&
+    !OFFICIAL_ASSET_REGEX.test(cleanDecor)
+  ) {
+    showToast("Decoration must be an image URL/data URI or Discord asset hash");
+    return false;
+  }
+
+  if (cleanEffect && !/^\d{17,20}$/.test(cleanEffect)) {
+    showToast("Profile Effect ID must be a 17–20 digit Discord ID");
+    return false;
+  }
+
+  storage.overrides ??= {};
+  storage.overrides[cleanId] = {
+    displayName: cleanName || undefined,
+    avatarUrl: cleanAvatar || undefined,
+    decorationUrl: cleanDecor || undefined,
+    profileEffectId: cleanEffect || undefined,
+    overrideServerNick,
+  };
+
+  clearOverrideCache();
+  showToast(`Saved override for ${cleanId}`);
+  return true;
+}
+
+export function QuickEditSheet({ userId }: { userId: string }) {
+  useProxy(storage);
+  storage.overrides ??= {};
+
+  const existing = (storage.overrides[userId] ?? {}) as UserOverride;
+  const UserStore = findByStoreName("UserStore");
+  const targetUser = UserStore?.getUser?.(userId);
+  const userLabel = targetUser?.username ? `@${targetUser.username}` : userId;
+
+  const [displayName, setDisplayName] = React.useState(existing.displayName ?? "");
+  const [avatarUrl, setAvatarUrl] = React.useState(existing.avatarUrl ?? "");
+  const [decorationUrl, setDecorationUrl] = React.useState(existing.decorationUrl ?? "");
+  const [profileEffectId, setProfileEffectId] = React.useState(existing.profileEffectId ?? "");
+  const [overrideServerNick, setOverrideServerNick] = React.useState(
+    existing.overrideServerNick ?? true
+  );
+
+  const LazyActionSheet = findByProps("openLazy", "hideActionSheet");
+  const ActionSheet = findByProps("ActionSheet")?.ActionSheet;
+  const Wrapper = ActionSheet ?? View;
+
+  const onSave = () => {
+    if (
+      validateAndSave(
+        userId,
+        displayName,
+        avatarUrl,
+        decorationUrl,
+        profileEffectId,
+        overrideServerNick
+      )
+    ) {
+      LazyActionSheet?.hideActionSheet?.();
+    }
+  };
+
+  const onRemove = () => {
+    delete storage.overrides[userId];
+    clearOverrideCache();
+    showToast(`Removed override for ${userLabel}`);
+    LazyActionSheet?.hideActionSheet?.();
+  };
+
+  return (
+    <Wrapper>
+      <ScrollView
+        style={{ maxHeight: 540 }}
+        keyboardShouldPersistTaps="handled"
+      >
+        <FormSection title={`Edit Local Profile (${userLabel})`}>
+          <FormInput
+            title="Custom Display Name"
+            placeholder="Leave blank to keep original"
+            value={displayName}
+            onChange={setDisplayName}
+          />
+          <FormDivider />
+          <FormInput
+            title="Client-Side PFP (URL or data:image base64)"
+            placeholder="https://... or data:image/webp;base64,..."
+            value={avatarUrl}
+            onChange={setAvatarUrl}
+          />
+          <FormDivider />
+          <FormInput
+            title="Avatar Decoration (URL, data URI, or hash)"
+            placeholder="https://.../frame.png or a_62ebcb27..."
+            value={decorationUrl}
+            onChange={setDecorationUrl}
+          />
+          <FormDivider />
+          <FormInput
+            title="Profile Effect ID (optional)"
+            placeholder="17–20 digit Profile Effect snowflake"
+            value={profileEffectId}
+            onChange={setProfileEffectId}
+            keyboardType="numeric"
+          />
+          <FormDivider />
+          <FormSwitchRow
+            label="Override Server Nicknames"
+            subLabel="Force your custom name inside servers too"
+            value={overrideServerNick}
+            onValueChange={setOverrideServerNick}
+          />
+          <FormDivider />
+          <FormRow
+            label="Save Override"
+            subLabel="Changes apply immediately (restart if cached)"
+            onPress={onSave}
+          />
+          {storage.overrides[userId] ? (
+            <>
+              <FormDivider />
+              <FormRow
+                label="Reset / Delete Override"
+                subLabel="Restore this user's original profile"
+                onPress={onRemove}
+              />
+            </>
+          ) : null}
+        </FormSection>
+      </ScrollView>
+    </Wrapper>
+  );
+}
 
 export default function Settings() {
   useProxy(storage);
@@ -23,57 +188,23 @@ export default function Settings() {
   const [overrideServerNick, setOverrideServerNick] = React.useState(true);
 
   const saveOverride = () => {
-    const cleanId = userId.trim();
-    const cleanName = displayName.trim();
-    const cleanAvatar = avatarUrl.trim();
-    const cleanDecor = decorationUrl.trim();
-    const cleanEffect = profileEffectId.trim();
-
-    if (!/^\d{17,20}$/.test(cleanId)) {
-      showToast("Enter a valid 17–20 digit Discord User ID");
-      return;
-    }
-
-    if (!cleanName && !cleanAvatar && !cleanDecor && !cleanEffect) {
-      showToast("Fill in at least one override field");
-      return;
-    }
-
-    if (cleanAvatar && !MEDIA_URI_REGEX.test(cleanAvatar)) {
-      showToast("PFP must be an http(s) URL, data:image base64 URI, or file:// URI");
-      return;
-    }
-
     if (
-      cleanDecor &&
-      !MEDIA_URI_REGEX.test(cleanDecor) &&
-      !OFFICIAL_ASSET_REGEX.test(cleanDecor)
+      validateAndSave(
+        userId,
+        displayName,
+        avatarUrl,
+        decorationUrl,
+        profileEffectId,
+        overrideServerNick
+      )
     ) {
-      showToast("Decoration must be an image URL/data URI or Discord asset hash");
-      return;
+      setUserId("");
+      setDisplayName("");
+      setAvatarUrl("");
+      setDecorationUrl("");
+      setProfileEffectId("");
+      setOverrideServerNick(true);
     }
-
-    if (cleanEffect && !/^\d{17,20}$/.test(cleanEffect)) {
-      showToast("Profile Effect ID must be a 17–20 digit Discord ID");
-      return;
-    }
-
-    storage.overrides[cleanId] = {
-      displayName: cleanName || undefined,
-      avatarUrl: cleanAvatar || undefined,
-      decorationUrl: cleanDecor || undefined,
-      profileEffectId: cleanEffect || undefined,
-      overrideServerNick,
-    };
-
-    clearOverrideCache();
-    setUserId("");
-    setDisplayName("");
-    setAvatarUrl("");
-    setDecorationUrl("");
-    setProfileEffectId("");
-    setOverrideServerNick(true);
-    showToast(`Saved override for ${cleanId}`);
   };
 
   const loadForEdit = (id: string, entry: UserOverride) => {
